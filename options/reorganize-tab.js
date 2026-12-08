@@ -1670,191 +1670,192 @@
     const usePangu = appState.preferences.panguSpacing !== false;
     const ruleAiTitle = Boolean(appState.preferences.ruleMatchUseAiTitle && canUseAI);
 
-    const BATCH_SIZE = 12;
-    for (let i = 0; i < total; i += BATCH_SIZE) {
-      if (signal && signal.aborted) {
-        canceled = true;
-        break;
+    const BATCH_SIZE = MarkFlowEngine.REORG_BATCH_SIZE || 16;
+    const RULE_TITLE_BATCH_SIZE = MarkFlowEngine.RULE_TITLE_BATCH_SIZE || 15;
+
+    const updateMappingProgress = () => {
+      const currentCount = processedIds.size;
+      const pct = total > 0 ? Math.round((currentCount / total) * 100) : 100;
+      progressBar.style.width = `${pct}%`;
+      progressText.textContent = t("reorg_prog_mapping", { done: currentCount, total });
+      progressPercent.textContent = `${pct}%`;
+    };
+
+    const ruleMatchedQueue = [];
+    const unhandledQueue = [];
+
+    for (const bm of orderedBookmarks) {
+      let cleanTitle = MarkFlowEngine.cleanTitleLocally(bm.title);
+      if (usePangu) cleanTitle = MarkFlowEngine.addPanguSpacing(cleanTitle);
+
+      const matchedRule = !targetTreeAnalysis.isBlueprint
+        ? MarkFlowEngine.matchRuleEngine(bm.url, appState.rules)
+        : null;
+
+      if (matchedRule) {
+        const targetF = MarkFlowEngine.findFolderByRule(matchedRule, targetTreeAnalysis.folders);
+        ruleMatchedQueue.push({
+          bm,
+          cleanTitle,
+          matchedRule,
+          destId: targetF ? targetF.id : bm.parentId,
+          destName: targetF ? targetF.breadcrumb : bm.parentTitle
+        });
+      } else {
+        unhandledQueue.push({ bm, cleanTitle });
       }
+    }
 
-      const batch = orderedBookmarks.slice(i, i + BATCH_SIZE);
-      const unhandledByRule = [];
-
-      for (const bm of batch) {
+    if (ruleMatchedQueue.length > 0) {
+      for (let i = 0; i < ruleMatchedQueue.length; i += RULE_TITLE_BATCH_SIZE) {
         if (signal && signal.aborted) {
           canceled = true;
           break;
         }
+        const chunk = ruleMatchedQueue.slice(i, i + RULE_TITLE_BATCH_SIZE);
+        let batchTitles = chunk.map(it => it.cleanTitle);
 
-        let cleanTitle = MarkFlowEngine.cleanTitleLocally(bm.title);
-        if (usePangu) cleanTitle = MarkFlowEngine.addPanguSpacing(cleanTitle);
-
-        const matchedRule = !targetTreeAnalysis.isBlueprint
-          ? MarkFlowEngine.matchRuleEngine(bm.url, appState.rules)
-          : null;
-
-        if (matchedRule) {
-          const targetF = MarkFlowEngine.findFolderByRule(matchedRule, targetTreeAnalysis.folders);
-          const destId = targetF ? targetF.id : bm.parentId;
-          const destName = targetF ? targetF.breadcrumb : bm.parentTitle;
-
-          if (ruleAiTitle) {
-            try {
-              cleanTitle = await MarkFlowEngine.generateCleanTitleOnly({
-                url: bm.url,
-                rawTitle: bm.title,
-                localCleanTitle: cleanTitle,
-                targetFolderName: destName,
-                aiConfig: appState.aiConfig,
-                preferences: appState.preferences,
-                usePangu,
-                signal
-              });
-            } catch (e) {
-              if (isAbortedSignalOrErr(signal, e)) {
-                canceled = true;
-                break;
-              }
-            }
-          }
-
-          processedIds.add(String(bm.id));
-          collectedItems.push({
-            _origOrderIdx: bm._origOrderIdx ?? 0,
-            origIndex: bm.origIndex ?? 0,
-            dateAdded: bm.dateAdded || 0,
-            id: bm.id,
-            originalTitle: bm.title,
-            url: bm.url,
-            cleanTitle,
-            currentFolderId: bm.parentId,
-            currentFolderName: bm.parentTitle,
-            targetFolderId: destId,
-            targetFolderName: destName,
-            funcGroup: MarkFlowEngine.inferLocalFuncGroup(bm.url, cleanTitle),
-            reason: t("reorg_reason_rule", { name: matchedRule.name }),
-            ignored: false,
-            aiFailed: false,
-            unprocessed: false,
-            aiErrorDetail: ""
-          });
-          MarkFlowEngine.recordRollingMappingAnchor(targetTreeAnalysis, bm.url, cleanTitle, destId);
-        } else {
-          const domainAffinity = useDomainAffinity
-            ? MarkFlowEngine.computeDomainAffinity(bm.url, targetTreeAnalysis, effectiveMemory)
-            : null;
-          unhandledByRule.push({ bm, cleanTitle, domainAffinity });
-        }
-      }
-
-      if (canceled) break;
-
-      if (unhandledByRule.length > 0) {
-        if (canUseAI) {
+        if (ruleAiTitle) {
           try {
-            const aiResults = await MarkFlowEngine.classifyBatchBookmarks({
-              items: unhandledByRule,
-              treeAnalysis: targetTreeAnalysis,
+            batchTitles = await MarkFlowEngine.generateCleanTitlesBatch({
+              items: chunk.map(it => ({
+                url: it.bm.url,
+                rawTitle: it.bm.title,
+                localCleanTitle: it.cleanTitle,
+                targetFolderName: it.destName
+              })),
               aiConfig: appState.aiConfig,
               preferences: appState.preferences,
               usePangu,
               signal
             });
-
-            unhandledByRule.forEach((item, idx) => {
-              const res = aiResults[idx] || {};
-              const finalTitle = res.cleanTitle || item.cleanTitle;
-              const finalFolderId = res.targetFolderId || item.bm.parentId;
-              processedIds.add(String(item.bm.id));
-              collectedItems.push({
-                _origOrderIdx: item.bm._origOrderIdx ?? 0,
-                origIndex: item.bm.origIndex ?? 0,
-                dateAdded: item.bm.dateAdded || 0,
-                id: item.bm.id,
-                originalTitle: item.bm.title,
-                url: item.bm.url,
-                cleanTitle: finalTitle,
-                currentFolderId: item.bm.parentId,
-                currentFolderName: item.bm.parentTitle,
-                targetFolderId: finalFolderId,
-                targetFolderName: res.targetFolderName || item.bm.parentTitle,
-                funcGroup:
-                  res.funcGroup || MarkFlowEngine.inferLocalFuncGroup(item.bm.url, finalTitle),
-                reason: res.reason || t("reorg_reason_ai"),
-                ignored: false,
-                aiFailed: false,
-                unprocessed: false,
-                aiErrorDetail: ""
-              });
-              MarkFlowEngine.recordRollingMappingAnchor(
-                targetTreeAnalysis,
-                item.bm.url,
-                finalTitle,
-                finalFolderId
-              );
-            });
-          } catch (err) {
-            if (isAbortedSignalOrErr(signal, err)) {
+          } catch (e) {
+            if (isAbortedSignalOrErr(signal, e)) {
               canceled = true;
               break;
             }
-
-            console.warn("Batch AI error, falling back:", err);
-            const friendlyErr = formatFriendlyAiError(err);
-            if (!lastBatchErrorSummary) lastBatchErrorSummary = friendlyErr;
-            failedCount += unhandledByRule.length;
-
-            const fallbackFolder =
-              targetTreeAnalysis.folders.find(f => f.depth === 3) ||
-              targetTreeAnalysis.folders.find(f => f.depth === 2) ||
-              targetTreeAnalysis.folders[0];
-
-            unhandledByRule.forEach(item => {
-              processedIds.add(String(item.bm.id));
-              const fbId = item.domainAffinity
-                ? item.domainAffinity.folderId
-                : targetTreeAnalysis.isBlueprint
-                  ? fallbackFolder.id
-                  : item.bm.parentId;
-              const fbName = item.domainAffinity
-                ? item.domainAffinity.breadcrumb
-                : targetTreeAnalysis.isBlueprint
-                  ? fallbackFolder.breadcrumb
-                  : item.bm.parentTitle;
-
-              collectedItems.push({
-                _origOrderIdx: item.bm._origOrderIdx ?? 0,
-                origIndex: item.bm.origIndex ?? 0,
-                dateAdded: item.bm.dateAdded || 0,
-                id: item.bm.id,
-                originalTitle: item.bm.title,
-                url: item.bm.url,
-                cleanTitle: item.cleanTitle,
-                currentFolderId: item.bm.parentId,
-                currentFolderName: item.bm.parentTitle,
-                targetFolderId: fbId,
-                targetFolderName: fbName,
-                funcGroup: MarkFlowEngine.inferLocalFuncGroup(item.bm.url, item.cleanTitle),
-                reason: item.domainAffinity
-                  ? t("reorg_reason_ai_failed_domain", { domain: item.domainAffinity.reason })
-                  : t("reorg_reason_fallback"),
-                ignored: false,
-                aiFailed: true,
-                unprocessed: false,
-                aiErrorDetail: friendlyErr,
-                _retryInput: item
-              });
-            });
           }
-        } else {
+        }
+
+        chunk.forEach((entry, idx) => {
+          const finalTitle = batchTitles[idx] || entry.cleanTitle;
+          processedIds.add(String(entry.bm.id));
+          collectedItems.push({
+            _origOrderIdx: entry.bm._origOrderIdx ?? 0,
+            origIndex: entry.bm.origIndex ?? 0,
+            dateAdded: entry.bm.dateAdded || 0,
+            id: entry.bm.id,
+            originalTitle: entry.bm.title,
+            url: entry.bm.url,
+            cleanTitle: finalTitle,
+            currentFolderId: entry.bm.parentId,
+            currentFolderName: entry.bm.parentTitle,
+            targetFolderId: entry.destId,
+            targetFolderName: entry.destName,
+            funcGroup: MarkFlowEngine.inferLocalFuncGroup(entry.bm.url, finalTitle),
+            reason: t("reorg_reason_rule", { name: entry.matchedRule.name }),
+            ignored: false,
+            aiFailed: false,
+            unprocessed: false,
+            aiErrorDetail: ""
+          });
+          MarkFlowEngine.recordRollingMappingAnchor(
+            targetTreeAnalysis,
+            entry.bm.url,
+            finalTitle,
+            entry.destId
+          );
+        });
+        updateMappingProgress();
+      }
+    }
+
+    for (let i = 0; !canceled && i < unhandledQueue.length; i += BATCH_SIZE) {
+      if (signal && signal.aborted) {
+        canceled = true;
+        break;
+      }
+
+      const unhandledByRule = unhandledQueue.slice(i, i + BATCH_SIZE).map(entry => ({
+        bm: entry.bm,
+        cleanTitle: entry.cleanTitle,
+        domainAffinity: useDomainAffinity
+          ? MarkFlowEngine.computeDomainAffinity(entry.bm.url, targetTreeAnalysis, effectiveMemory)
+          : null
+      }));
+
+      if (canUseAI) {
+        try {
+          const aiResults = await MarkFlowEngine.classifyBatchBookmarks({
+            items: unhandledByRule,
+            treeAnalysis: targetTreeAnalysis,
+            aiConfig: appState.aiConfig,
+            preferences: appState.preferences,
+            usePangu,
+            signal
+          });
+
+          unhandledByRule.forEach((item, idx) => {
+            const res = aiResults[idx] || {};
+            const finalTitle = res.cleanTitle || item.cleanTitle;
+            const finalFolderId = res.targetFolderId || item.bm.parentId;
+            processedIds.add(String(item.bm.id));
+            collectedItems.push({
+              _origOrderIdx: item.bm._origOrderIdx ?? 0,
+              origIndex: item.bm.origIndex ?? 0,
+              dateAdded: item.bm.dateAdded || 0,
+              id: item.bm.id,
+              originalTitle: item.bm.title,
+              url: item.bm.url,
+              cleanTitle: finalTitle,
+              currentFolderId: item.bm.parentId,
+              currentFolderName: item.bm.parentTitle,
+              targetFolderId: finalFolderId,
+              targetFolderName: res.targetFolderName || item.bm.parentTitle,
+              funcGroup:
+                res.funcGroup || MarkFlowEngine.inferLocalFuncGroup(item.bm.url, finalTitle),
+              reason: res.reason || t("reorg_reason_ai"),
+              ignored: false,
+              aiFailed: false,
+              unprocessed: false,
+              aiErrorDetail: ""
+            });
+            MarkFlowEngine.recordRollingMappingAnchor(
+              targetTreeAnalysis,
+              item.bm.url,
+              finalTitle,
+              finalFolderId
+            );
+          });
+        } catch (err) {
+          if (isAbortedSignalOrErr(signal, err)) {
+            canceled = true;
+            break;
+          }
+
+          console.warn("Batch AI error, falling back:", err);
+          const friendlyErr = formatFriendlyAiError(err);
+          if (!lastBatchErrorSummary) lastBatchErrorSummary = friendlyErr;
+          failedCount += unhandledByRule.length;
+
+          const fallbackFolder =
+            targetTreeAnalysis.folders.find(f => f.depth === 3) ||
+            targetTreeAnalysis.folders.find(f => f.depth === 2) ||
+            targetTreeAnalysis.folders[0];
+
           unhandledByRule.forEach(item => {
             processedIds.add(String(item.bm.id));
-            const fallbackId = item.domainAffinity
+            const fbId = item.domainAffinity
               ? item.domainAffinity.folderId
-              : item.bm.parentId;
-            const fallbackName = item.domainAffinity
+              : targetTreeAnalysis.isBlueprint
+                ? fallbackFolder.id
+                : item.bm.parentId;
+            const fbName = item.domainAffinity
               ? item.domainAffinity.breadcrumb
-              : item.bm.parentTitle;
+              : targetTreeAnalysis.isBlueprint
+                ? fallbackFolder.breadcrumb
+                : item.bm.parentTitle;
+
             collectedItems.push({
               _origOrderIdx: item.bm._origOrderIdx ?? 0,
               origIndex: item.bm.origIndex ?? 0,
@@ -1865,24 +1866,52 @@
               cleanTitle: item.cleanTitle,
               currentFolderId: item.bm.parentId,
               currentFolderName: item.bm.parentTitle,
-              targetFolderId: fallbackId,
-              targetFolderName: fallbackName,
+              targetFolderId: fbId,
+              targetFolderName: fbName,
               funcGroup: MarkFlowEngine.inferLocalFuncGroup(item.bm.url, item.cleanTitle),
-              reason: item.domainAffinity ? item.domainAffinity.reason : t("reorg_reason_local"),
+              reason: item.domainAffinity
+                ? t("reorg_reason_ai_failed_domain", { domain: item.domainAffinity.reason })
+                : t("reorg_reason_fallback"),
               ignored: false,
-              aiFailed: false,
+              aiFailed: true,
               unprocessed: false,
-              aiErrorDetail: ""
+              aiErrorDetail: friendlyErr,
+              _retryInput: item
             });
           });
         }
+      } else {
+        unhandledByRule.forEach(item => {
+          processedIds.add(String(item.bm.id));
+          const fallbackId = item.domainAffinity
+            ? item.domainAffinity.folderId
+            : item.bm.parentId;
+          const fallbackName = item.domainAffinity
+            ? item.domainAffinity.breadcrumb
+            : item.bm.parentTitle;
+          collectedItems.push({
+            _origOrderIdx: item.bm._origOrderIdx ?? 0,
+            origIndex: item.bm.origIndex ?? 0,
+            dateAdded: item.bm.dateAdded || 0,
+            id: item.bm.id,
+            originalTitle: item.bm.title,
+            url: item.bm.url,
+            cleanTitle: item.cleanTitle,
+            currentFolderId: item.bm.parentId,
+            currentFolderName: item.bm.parentTitle,
+            targetFolderId: fallbackId,
+            targetFolderName: fallbackName,
+            funcGroup: MarkFlowEngine.inferLocalFuncGroup(item.bm.url, item.cleanTitle),
+            reason: item.domainAffinity ? item.domainAffinity.reason : t("reorg_reason_local"),
+            ignored: false,
+            aiFailed: false,
+            unprocessed: false,
+            aiErrorDetail: ""
+          });
+        });
       }
 
-      const currentCount = processedIds.size;
-      const pct = Math.round((currentCount / total) * 100);
-      progressBar.style.width = `${pct}%`;
-      progressText.textContent = t("reorg_prog_mapping", { done: currentCount, total });
-      progressPercent.textContent = `${pct}%`;
+      updateMappingProgress();
     }
 
     const completedCount = processedIds.size;
@@ -1971,7 +2000,7 @@
     let canceled = false;
 
     try {
-      const BATCH_SIZE = 12;
+      const BATCH_SIZE = MarkFlowEngine.REORG_BATCH_SIZE || 16;
       for (let i = 0; i < targetItems.length; i += BATCH_SIZE) {
         if (signal && signal.aborted) {
           canceled = true;

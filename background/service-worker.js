@@ -79,13 +79,30 @@ const DEFAULT_SETTINGS = {
   }
 };
 
-chrome.runtime.onInstalled.addListener(async () => {
+chrome.runtime.onInstalled.addListener(async details => {
   const existing = await chrome.storage.local.get(["aiConfig", "rules", "preferences"]);
   const toSet = {};
 
   if (!existing.aiConfig) toSet.aiConfig = DEFAULT_SETTINGS.aiConfig;
   if (!existing.rules) toSet.rules = DEFAULT_SETTINGS.rules;
   if (!existing.preferences) toSet.preferences = DEFAULT_SETTINGS.preferences;
+
+  // 跨版本后台静默升级时记录一次性更新提醒，待用户下次打开弹窗时温和展示
+  if (details && details.reason === "update") {
+    const manifest =
+      chrome.runtime && typeof chrome.runtime.getManifest === "function"
+        ? chrome.runtime.getManifest()
+        : null;
+    const currentVer = manifest && manifest.version ? String(manifest.version) : "";
+    const prevVer = details.previousVersion ? String(details.previousVersion) : "";
+    if (currentVer && currentVer !== prevVer) {
+      toSet.pendingUpdateNotice = {
+        version: currentVer,
+        previousVersion: prevVer,
+        updatedAt: Date.now()
+      };
+    }
+  }
 
   if (Object.keys(toSet).length > 0) {
     await chrome.storage.local.set(toSet);

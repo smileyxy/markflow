@@ -15,6 +15,8 @@
     if (webLink) webLink.title = t("sidebar_website_title");
     const ghLink = document.getElementById("linkSidebarGithub");
     if (ghLink) ghLink.title = t("sidebar_github_title");
+    const verLink = document.getElementById("linkSidebarVersion");
+    if (verLink) verLink.title = t("sidebar_version_release_tip");
   }
 
   function initLanguageSwitcher() {
@@ -37,9 +39,23 @@
       if (ctx.renderRulesTable) ctx.renderRulesTable();
       if (ctx.refreshMemoryCountLabel) ctx.refreshMemoryCountLabel();
       if (ctx.refreshReorgDynamicI18n) ctx.refreshReorgDynamicI18n();
+      if (ctx.refreshSponsorDynamicI18n) ctx.refreshSponsorDynamicI18n();
       if (ctx.syncCustomSelects) ctx.syncCustomSelects();
       showToast(t("lang_switched_toast"));
     });
+  }
+
+  function markAiFirstLandingGuided() {
+    if (appState.aiFirstLandingGuided) return;
+    appState.aiFirstLandingGuided = true;
+    if (
+      typeof chrome !== "undefined" &&
+      chrome.storage &&
+      chrome.storage.local &&
+      typeof chrome.storage.local.set === "function"
+    ) {
+      Promise.resolve(chrome.storage.local.set({ aiFirstLandingGuided: true })).catch(() => {});
+    }
   }
 
   function activateTab(tabId) {
@@ -53,6 +69,10 @@
     panes.forEach(p => p.classList.remove("active"));
     targetBtn.classList.add("active");
     targetPane.classList.add("active");
+
+    if (tabId === "tab-ai") {
+      markAiFirstLandingGuided();
+    }
 
     if (tabId === "tab-reorganize") {
       if (ctx.populateReorgFolderSelect) ctx.populateReorgFolderSelect();
@@ -86,6 +106,15 @@
       activateTab(initialHash);
       window.scrollTo(0, 0);
       requestAnimationFrame(() => window.scrollTo(0, 0));
+    } else if (
+      MarkFlowEngine.shouldGuideToAiTabOnFirstOpen(
+        appState.aiConfig,
+        appState.aiFirstLandingGuided
+      )
+    ) {
+      activateTab("tab-ai");
+    } else {
+      activateTab("tab-reorganize");
     }
   }
 
@@ -128,6 +157,18 @@
     ctx.initSponsorTab();
     ctx.initRuleModal();
     initGuideLightbox();
+    const verLink = document.getElementById("linkSidebarVersion");
+    if (verLink) {
+      verLink.addEventListener("click", () => {
+        if (typeof chrome !== "undefined" && chrome.storage && chrome.storage.local) {
+          if (typeof chrome.storage.local.remove === "function") {
+            Promise.resolve(chrome.storage.local.remove(["pendingUpdateNotice"])).catch(() => {});
+          } else if (typeof chrome.storage.local.set === "function") {
+            Promise.resolve(chrome.storage.local.set({ pendingUpdateNotice: null })).catch(() => {});
+          }
+        }
+      });
+    }
     if (ctx.initCustomSelects) ctx.initCustomSelects();
   });
 })(window);

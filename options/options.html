@@ -15,7 +15,14 @@
         <img src="../icons/icon48.png" alt="MarkFlow" class="brand-logo">
         <div class="brand-info">
           <h1 class="brand-name">MarkFlow</h1>
-          <span class="brand-version">v1.2.0</span>
+          <a
+            id="linkSidebarVersion"
+            class="brand-version-link"
+            href="https://markflow.smileyxy.dpdns.org/#releases"
+            target="_blank"
+            rel="noopener noreferrer"
+            title="查看版本更新内容 ↗"
+          ><span class="brand-version">v1.3.0</span></a>
         </div>
         <div class="sidebar-brand-links">
           <a
@@ -50,7 +57,7 @@
       </div>
 
       <nav class="nav-menu">
-        <button class="nav-item active" data-tab="tab-reorganize" type="button">
+        <button class="nav-item" data-tab="tab-reorganize" type="button">
           <svg class="nav-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path>
             <line x1="12" y1="11" x2="12" y2="17"></line>
@@ -137,7 +144,7 @@
       <div id="toastAlert" class="toast-alert hidden" role="status" aria-live="polite"></div>
 
       <!-- 标签页一：智能整理（默认首页） -->
-      <section id="tab-reorganize" class="tab-pane active">
+      <section id="tab-reorganize" class="tab-pane">
         <div class="pane-header">
           <div>
             <h2 class="pane-title" data-i18n="reorg_title">书签库智能整理与架构重构</h2>
@@ -977,40 +984,103 @@
         <div class="pane-header">
           <div>
             <h2 class="pane-title" data-i18n="sponsor_title">支持与赞赏</h2>
-            <p class="pane-desc" data-i18n="sponsor_desc">MarkFlow 由独立开发者精心打磨，坚持零服务器运营、永久纯净无广告。如果它帮您重塑了清爽的书签秩序，欢迎请作者喝杯咖啡。</p>
+            <p class="pane-desc" data-i18n="sponsor_desc">MarkFlow 坚持零服务器、无广告开源运行，欢迎来顺一顺书签心情；如果它帮你省下了时间，也欢迎请作者喝杯咖啡。</p>
           </div>
         </div>
 
-        <div class="card form-card sponsor-card">
-          <div class="sponsor-hero">
-            <div class="coffee-cup-icon">
-              <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <path d="M18 8h1a4 4 0 0 1 0 8h-1"></path>
-                <path d="M2 8h16v9a4 4 0 0 1-4 4H6a4 4 0 0 1-4-4V8z"></path>
-                <line x1="6" y1="1" x2="6" y2="4"></line>
-                <line x1="10" y1="1" x2="10" y2="4"></line>
-                <line x1="14" y1="1" x2="14" y2="4"></line>
-              </svg>
+        <div class="sponsor-stack">
+          <div class="card form-card sponsor-toy-card">
+            <div class="sponsor-toy-header">
+              <h3 id="sponsorToyTitle" class="sponsor-toy-title" data-i18n="sponsor_toy_title">书签栏混乱治愈实验</h3>
+              <span id="sponsorTidyStatus" class="sponsor-tidy-badge"></span>
             </div>
-            <h3 class="sponsor-hero-title" data-i18n="sponsor_hero_title">感谢您对独立开发的认可与鼓励</h3>
-            <p class="sponsor-hero-desc" data-i18n="sponsor_hero_desc">您的每一份自愿赞赏，都将转化为持续迭代分类算法、适配前沿大模型与打磨交互体验的动力。</p>
+
+            <div id="sponsorChaosStage" class="sponsor-chaos-stage"></div>
+
+            <div class="sponsor-slider-row">
+              <button id="sponsorPoleMessy" type="button" class="sponsor-pole-label" data-i18n="sponsor_pole_messy">99+ 杂乱未分类</button>
+              <input id="sponsorTidySlider" type="range" min="0" max="100" value="28" class="sponsor-tidy-slider" aria-labelledby="sponsorToyTitle">
+              <button id="sponsorPoleClean" type="button" class="sponsor-pole-label is-clean-pole" data-i18n="sponsor_pole_clean">清爽强迫症心流</button>
+            </div>
+
+            <p class="sponsor-toy-caption" data-i18n="sponsor_toy_caption">向右拖动滑块，把歪歪扭扭的旧书签捋顺——如果这份清爽恰好让你会心一笑，下方准备了国内与全球两条通道。</p>
           </div>
 
-          <div class="sponsor-wechat-wrapper">
-            <div class="sponsor-wechat-card">
-              <div class="wechat-qr-frame">
-                <img id="wechatQrImg" class="wechat-qr-img hidden" src="../icons/wechat-sponsor.jpg" alt="Appreciation Code">
-                <div id="wechatQrPlaceholder" class="qr-placeholder">
-                  <svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="#07c160" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
-                    <rect x="3" y="3" width="7" height="7" rx="1"></rect>
-                    <rect x="14" y="3" width="7" height="7" rx="1"></rect>
-                    <rect x="14" y="14" width="7" height="7" rx="1"></rect>
-                    <rect x="3" y="14" width="7" height="7" rx="1"></rect>
-                  </svg>
-                  <span class="qr-label" data-i18n="sponsor_wechat_pending">赞赏码图片待配置（icons/wechat-sponsor.jpg）</span>
+          <div class="sponsor-postcards-grid">
+            <div class="card sponsor-postcard">
+              <div class="sponsor-card-head">
+                <span class="sponsor-dot is-afdian" aria-hidden="true"></span>
+                <span data-i18n="sponsor_afdian_title">爱发电 · 国内通道</span>
+              </div>
+
+              <div class="sponsor-qr-frame">
+                <img id="afdianQrImg" class="sponsor-qr-img hidden" data-qr-src="../icons/afdian-sponsor.png" alt="Afdian QR Code">
+                <div id="afdianQrPlaceholder" class="sponsor-emblem-box is-afdian">
+                  <span class="sponsor-emblem-icon is-afdian" aria-hidden="true">
+                    <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                      <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon>
+                    </svg>
+                  </span>
+                  <span class="qr-label" data-i18n="sponsor_afdian_badge">平台隐私中转 · 支持扫码或跳转</span>
                 </div>
               </div>
+
+              <p class="sponsor-card-sub" data-i18n="sponsor_afdian_sub">支持微信 / 支付宝 · 自选金额发电</p>
+              <a
+                id="linkSponsorAfdian"
+                class="btn btn-afdian sponsor-cta-btn"
+                href="https://ifdian.net/a/markflow"
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                <span data-i18n="sponsor_afdian_btn">前往爱发电请喝咖啡 ↗</span>
+              </a>
             </div>
+
+            <div class="card sponsor-postcard">
+              <div class="sponsor-card-head">
+                <span class="sponsor-dot is-itch" aria-hidden="true"></span>
+                <span data-i18n="sponsor_itch_title">itch.io · 全球通道</span>
+              </div>
+
+              <div class="sponsor-qr-frame">
+                <img id="itchQrImg" class="sponsor-qr-img hidden" data-qr-src="../icons/itch-sponsor.png" alt="itch.io QR Code">
+                <div id="itchQrPlaceholder" class="sponsor-emblem-box is-itch">
+                  <span class="sponsor-emblem-icon is-itch" aria-hidden="true">
+                    <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                      <path d="M18 8h1a4 4 0 0 1 0 8h-1"></path>
+                      <path d="M2 8h16v9a4 4 0 0 1-4 4H6a4 4 0 0 1-4-4V8z"></path>
+                      <path d="M9.5 11.5a1.5 1.5 0 0 1 2.2 0l.3.3.3-.3a1.5 1.5 0 0 1 2.2 2.1L12 16l-2.5-2.4a1.5 1.5 0 0 1 0-2.1z"></path>
+                    </svg>
+                  </span>
+                  <span class="qr-label" data-i18n="sponsor_itch_badge">官方 MoR 结算 · 隐私与风控隔离</span>
+                </div>
+              </div>
+
+              <p class="sponsor-card-sub" data-i18n="sponsor_itch_sub">支持国际卡 / PayPal / Apple Pay</p>
+              <a
+                id="linkSponsorItch"
+                class="btn btn-itch sponsor-cta-btn"
+                href="https://smileyxy.itch.io/markflow"
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                <span data-i18n="sponsor_itch_btn">前往 itch.io 请喝咖啡 ↗</span>
+              </a>
+            </div>
+          </div>
+
+          <div class="card sponsor-free-strip">
+            <p class="sponsor-free-text" data-i18n="sponsor_free_note">MarkFlow 基于 GNU GPL-3.0 开源并支持自带 AI API 自由接入，去 GitHub 点颗 Star 或顺手分享给朋友同样超开心。</p>
+            <a
+              id="linkSponsorGithubStar"
+              class="btn btn-secondary btn-sm"
+              href="https://github.com/smileyxy/markflow"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              <span>★ GitHub Star</span>
+            </a>
           </div>
         </div>
       </section>

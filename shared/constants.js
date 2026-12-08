@@ -319,6 +319,14 @@
     "#0284c7"
   ];
 
+  /** 支持与赞赏外部官方链接配置 */
+  const SPONSOR_LINKS = {
+    afdianUrl: "https://ifdian.net/a/markflow",
+    itchUrl: "https://smileyxy.itch.io/markflow",
+    githubUrl: "https://github.com/smileyxy/markflow",
+    releasesUrl: "https://markflow.smileyxy.dpdns.org/#releases"
+  };
+
   global.MarkFlowModules = global.MarkFlowModules || {};
   global.MarkFlowModules.constants = {
     PROVIDER_PRESETS,
@@ -326,6 +334,7 @@
     MULTI_TOPIC_DOMAINS,
     DEFAULT_UNIVERSAL_RULES,
     DEFAULT_PREFERENCES,
-    FOLDER_DOT_PALETTE
+    FOLDER_DOT_PALETTE,
+    SPONSOR_LINKS
   };
 })(typeof window !== "undefined" ? window : globalThis);

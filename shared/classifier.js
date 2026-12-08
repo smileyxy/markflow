@@ -25,10 +25,13 @@
   const llm = global.MarkFlowModules.llm;
 
   const { DEFAULT_PREFERENCES, MULTI_TOPIC_DOMAINS } = constants;
-  const { parseUrlInfo, cleanTitleLocally, finalizeTitle, stripLeadingEmoji } = utils;
+  const { parseUrlInfo, cleanTitleLocally, finalizeTitle, stripLeadingEmoji, stripTrackingUrlForPrompt } = utils;
   const { matchRuleEngine } = rules;
   const { resolveActiveProviderConfig, callLLM } = llm;
   const { inferLocalFuncGroup } = sorter;
+
+  const REORG_BATCH_SIZE = 16;
+  const RULE_TITLE_BATCH_SIZE = 15;
 
   /** 移除目录标题开头的 Emoji、编号或几何符号装饰前缀 */
   function stripVisualDecorations(str) {
@@ -646,7 +649,8 @@ ${fullInventoryLines.join("\n")}
 
     const uInfo = parseUrlInfo(rawUrl);
 
-    if (folder.samples.length < 4 && cleanTitle) {
+    // 现有目录库冻结目录样本以复用厂商自动 Prompt Cache；仅在全盘重构空目录缺少样本时补足前 2 条
+    if (treeAnalysis.isBlueprint && folder.samples.length < 2 && cleanTitle) {
       const hostTag = uInfo.valid ? (uInfo.isIpOrLocal ? uInfo.hostKey : uInfo.hostname) : "";
       const sampleLabel = hostTag
         ? `${cleanTitle.slice(0, 24)} [${hostTag}]`
@@ -862,10 +866,11 @@ ${fullInventoryLines.join("\n")}
     const uInfo = parseUrlInfo(url);
     const systemPrompt = buildClassifierSystemPrompt(preferences);
 
+    const cleanUrlForPrompt = stripTrackingUrlForPrompt(url, 180);
     const ctxLines = [
-      `- URL: ${url}`,
-      `- 域名与关键路径: ${uInfo.hostKey || uInfo.hostname}${uInfo.pathHint}`,
-      `- 原始网页标题: ${rawTitle || localCleanTitle}`
+      `- URL: ${cleanUrlForPrompt}`,
+      `- 站点路径: ${uInfo.hostKey || uInfo.hostname}${uInfo.pathHint}`,
+      `- 原始标题: ${rawTitle || localCleanTitle}`
     ];
 
     if (pageContext) {
@@ -894,7 +899,7 @@ ${ctxLines.join("\n")}
 
 请严格输出如下 JSON 对象（不含 Markdown 代码块或多余文字）：
 {
-  "pageIntent": "一句话概括网页真实用途",
+  "pageIntent": "8字内核心用途",
   "title": "符合命名风格与语言策略的精简书签标题",
   "primaryFolderId": "最匹配的现有目录ID（纯字符串）",
   "alternativeFolderIds": ["次优备选目录ID_1", "次优备选目录ID_2"],
@@ -1008,6 +1013,106 @@ ${ctxLines.join("\n")}
     return finalizeTitle(parsed && parsed.title, localCleanTitle, usePangu, url, targetFolderName);
   }
 
+  /** 批量轻量纯标题命名（命中本地规则且开启 AI 命名时按批合并请求，大幅降低请求频次与重复系统提示开销） */
+  async function generateCleanTitlesBatch({
+    items,
+    aiConfig,
+    preferences = {},
+    usePangu = true,
+    signal = null
+  }) {
+    const list = Array.isArray(items) ? items : [];
+    if (list.length === 0) return [];
+    if (list.length === 1) {
+      const single = await generateCleanTitleOnly(
+        Object.assign({}, list[0], { aiConfig, preferences, usePangu, signal })
+      );
+      return [single];
+    }
+
+    const activeCfg = resolveActiveProviderConfig(aiConfig);
+    const pref = Object.assign({}, DEFAULT_PREFERENCES, preferences || {});
+    const langCfg = resolveAiOutputLanguage(pref);
+
+    let styleInstruction =
+      "推荐范式：「品牌/主体 · 核心用途」（5~22字）；若是具体文章或已清晰的业务系统名则保留主标题去噪音。";
+    if (pref.titleStyle === "concise") {
+      styleInstruction = "极简短名范式：仅保留最核心的品牌、产品或项目名（3~12字），不附带用途后缀。";
+    } else if (pref.titleStyle === "faithful") {
+      styleInstruction = "保真精简范式：仅剔除广告推广尾缀与未读数，保留原标题原意（6~26字）。";
+    }
+
+    const customNote = String(pref.customInstruction || "").trim().slice(0, 220);
+    const systemPrompt = `你是书签标题批量精简与重塑专家，为列表中的每条网页生成高辨识度、整洁美观的书签标题。
+- 残缺还原：若原标题为 "Login"、"Dashboard"、"首页"、"Swagger" 等模糊词，结合 URL 与目标目录还原出可读名称。
+- 命名风格：${styleInstruction}
+- 语言策略：${langCfg.titleRule}
+- 排版规范：中英文与数字间保留单个空格。${customNote ? `\n- 用户补充偏好：${customNote}` : ""}`;
+
+    const itemLines = list.map((it, idx) => {
+      const cleanUrl = stripTrackingUrlForPrompt(it.url, 140);
+      const folderPart = it.targetFolderName ? ` | 目标目录: ${it.targetFolderName}` : "";
+      return `[${idx}] 原标题: ${it.rawTitle || it.localCleanTitle}${folderPart} | URL: ${cleanUrl}`;
+    });
+
+    const userPrompt = `【待批量精简标题列表（共 ${list.length} 项）】：
+${itemLines.join("\n")}
+
+请严格输出 JSON 对象：
+{
+  "items": [
+    { "index": 0, "title": "精简后的书签标题" }
+  ]
+}`;
+
+    const geminiTitleBatchSchema = {
+      type: "OBJECT",
+      properties: {
+        items: {
+          type: "ARRAY",
+          items: {
+            type: "OBJECT",
+            properties: {
+              index: { type: "INTEGER" },
+              title: { type: "STRING" }
+            },
+            required: ["index", "title"]
+          }
+        }
+      },
+      required: ["items"]
+    };
+
+    const parsed = await callLLM({
+      provider: activeCfg.provider,
+      baseUrl: activeCfg.baseUrl,
+      apiKey: activeCfg.apiKey,
+      model: activeCfg.model,
+      vertexPriority: activeCfg.provider === "gemini" && Boolean(activeCfg.vertexPriority),
+      systemPrompt,
+      userPrompt,
+      jsonSchema: geminiTitleBatchSchema,
+      signal
+    });
+
+    const rawList = Array.isArray(parsed)
+      ? parsed
+      : Array.isArray(parsed && parsed.items)
+        ? parsed.items
+        : [];
+    const byIndex = new Map();
+    rawList.forEach((entry, pos) => {
+      if (!entry || typeof entry !== "object") return;
+      const idx = typeof entry.index === "number" ? entry.index : pos;
+      byIndex.set(idx, entry);
+    });
+
+    return list.map((it, idx) => {
+      const entry = byIndex.get(idx) || {};
+      return finalizeTitle(entry.title, it.localCleanTitle, usePangu, it.url, it.targetFolderName);
+    });
+  }
+
   /** 批量书签归类与功能聚簇标注（智能整理主引擎） */
   async function classifyBatchBookmarks({
     items,
@@ -1023,17 +1128,15 @@ ${ctxLines.join("\n")}
     const systemPrompt = buildClassifierSystemPrompt(preferences);
 
     const itemLines = items.map((it, idx) => {
-      const uInfo = parseUrlInfo(it.bm.url);
-      const anchorStr = it.domainAffinity
-        ? ` | 同站锚点ID:${it.domainAffinity.folderId}(${it.domainAffinity.breadcrumb})`
-        : "";
+      const cleanUrl = stripTrackingUrlForPrompt(it.bm.url, 150);
+      const anchorStr = it.domainAffinity ? ` | 同站锚点ID:${it.domainAffinity.folderId}` : "";
       const origFolderHint =
         it.bm.parentTitle &&
         !platform.isRootBookmarkNode(it.bm.parentId) &&
         !platform.isRootFolderName(it.bm.parentTitle)
-          ? ` | 原目录路径:${it.bm.parentTitle}`
+          ? ` | 原目录:${it.bm.parentTitle}`
           : "";
-      return `[${idx}] 原标题: ${it.bm.title}${origFolderHint} | 站点与路径:${uInfo.hostKey || uInfo.hostname}${uInfo.pathHint}${anchorStr} | URL: ${it.bm.url}`;
+      return `[${idx}] 标题: ${it.bm.title}${origFolderHint}${anchorStr} | URL: ${cleanUrl}`;
     });
 
     const userPrompt = `【目标书签目录架构${isBlueprint ? "（新规划架构：有子目录的归入子目录ID，平铺目录直接归入主目录ID）" : "与样本画像"}】：
@@ -1189,12 +1292,12 @@ ${itemLines.join("\n")}
     const folderCount =
       (treeAnalysis && Array.isArray(treeAnalysis.folders) && treeAnalysis.folders.length) || 8;
     const folderSummaryTokens = Math.min(900, Math.max(80, folderCount * 28));
-    const BATCH_SIZE = 12;
+    const BATCH_SIZE = REORG_BATCH_SIZE;
 
     if (mode === "rebuild") {
       const stage1Tokens = 700 + Math.min(totalBookmarks, 600) * 28 + 900;
       const mappingBatches = Math.ceil(totalBookmarks / BATCH_SIZE);
-      const batchTokens = mappingBatches * (550 + folderSummaryTokens) + totalBookmarks * 160;
+      const batchTokens = mappingBatches * (550 + folderSummaryTokens) + totalBookmarks * 130;
       return {
         totalBookmarks,
         ruleMatchedCount: 0,
@@ -1231,11 +1334,15 @@ ${itemLines.join("\n")}
     }
 
     const ruleAiTitle = Boolean(preferences && preferences.ruleMatchUseAiTitle);
-    const ruleTitleTokens = ruleAiTitle ? ruleMatchedCount * 220 : 0;
+    const ruleTitleBatches =
+      ruleAiTitle && ruleMatchedCount > 0
+        ? Math.ceil(ruleMatchedCount / RULE_TITLE_BATCH_SIZE)
+        : 0;
+    const ruleTitleTokens = ruleTitleBatches * 320 + ruleMatchedCount * 75;
     const batchCount = unhandledCount > 0 ? Math.ceil(unhandledCount / BATCH_SIZE) : 0;
     const batchTokens =
-      batchCount * (550 + folderSummaryTokens) + unhandledCount * 160;
-    const totalRequests = batchCount + (ruleAiTitle ? ruleMatchedCount : 0);
+      batchCount * (550 + folderSummaryTokens) + unhandledCount * 130;
+    const totalRequests = batchCount + ruleTitleBatches;
 
     return {
       totalBookmarks,
@@ -1262,10 +1369,13 @@ ${itemLines.join("\n")}
     llm,
     {
       platform,
+      REORG_BATCH_SIZE,
+      RULE_TITLE_BATCH_SIZE,
       resolveAiOutputLanguage,
       buildClassifierSystemPrompt,
       sanitizeClassificationOutput,
       generateCleanTitleOnly,
+      generateCleanTitlesBatch,
       generateTaxonomyBlueprint,
       buildBlueprintTreeAnalysis,
       consolidateOrphanSubfolders,

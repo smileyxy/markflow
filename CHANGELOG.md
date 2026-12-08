@@ -4,6 +4,31 @@ All notable changes to **MarkFlow AI** will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.3.0] - 2026-12-08
+
+### 🚀 Highlights / 核心亮点
+- ⚡ **Session AI Cache, One-Click Re-Analyze Pill & Concentric Ring Spinner** — Added per-session `chrome.storage.session` LRU classification caching (`popupAiClassifyCache`) paired with a clickable top-right status pill (`#engineBadge`) to bypass cache/rules and re-analyze both title & folder on demand, featuring a symmetric left concentric ring spinner during loading, active provider tooltip attribution, and collision-proof flex layout across all 7 in-extension UI languages / 弹窗新增 `chrome.storage.session` 会话级智能归类缓存，并将右上角状态胶囊升级为可点击重算入口（一键绕过缓存与本地规则重新分析标题与目录，悬停显示当前模型商），配合左侧同心圆环加载动画与 7 语防碰撞弹性顶栏。
+- 🗑️ **Quick Search Inline Bookmark Deletion & `Shift + Delete`** — Added two-step inline confirmation deletion (`Remove?` / `确认移除?` with auto-reset) and keyboard `Shift + Delete` directly inside the `Tab` Quick Search Launcher, updating the live index and bookmark counts in place / 极速书签启动器（检索模式）支持行内二次确认移除与 `Shift + Delete` 快捷键直接删除书签，实时刷新索引与计数。
+- 🪙 **Prompt-Cache Friendly & Batched AI Title Engine** — Added `generateCleanTitlesBatch` (`RULE_TITLE_BATCH_SIZE = 15`) to batch rule-matched AI title polishing into compact catalogue-free requests, raised reorganization batch size (`REORG_BATCH_SIZE = 16`), stripped URL tracking parameters before prompt assembly (`stripTrackingUrlForPrompt`), and froze existing-tree folder samples to maximize upstream LLM Prompt Cache hit rates / 新增规则命中场景下的批量轻量 AI 标题精简引擎（15 条合并单次请求且免注入目录树），扩大智能整理批大小、剥离 Prompt 中的追踪参数并冻结现有目录样本以显著提升上游 Prompt Cache 命中率、降低 Token 消耗。
+- ✨ **Gentle Post-Update Strip, Smart First-Open Guidance & Interactive Support Tab** — Added a zero-permission dismissible post-update strip (`#updateNoticeStrip`) in Popup plus a clickable sidebar version link (`#linkSidebarVersion`), one-time FOUC-free first-open AI setup guidance, a redesigned Support tab with a decoupled bidirectional **Bookmark Bar Chaos-to-Calm Playground** and privacy-safe dual channels (Afdian + itch.io), and automated `itch.io` Butler CI deployment / 新增零额外权限的跨版本升级温和提示条与侧边栏版本号更新直达链接、首次打开无闪烁 AI 引导、带双向交互「书签栏混乱治愈实验」的隐私安全双通道赞赏页，以及 `itch.io` Butler 自动化推包流水线。
+
+### 🆕 Added / 新增
+- Add Popup `chrome.storage.session` LRU classification cache (`popupAiClassifyCache`) and clickable `#engineBadge` full AI re-analyze action (`triggerFullAiReanalyze`) / 新增弹窗会话级 AI 分类缓存与右上角状态胶囊一键重新分析
+- Add Quick Search Launcher inline two-step bookmark delete button and `Shift + Delete` keyboard shortcut (`triggerLauncherDelete`, `deleteLauncherBookmark`) / 新增极速检索模式行内二次确认删除按钮与 `Shift + Delete` 快捷键
+- Add `generateCleanTitlesBatch` batched rule-matched AI title cleaner and `stripTrackingUrlForPrompt` URL tracking-noise stripper / 新增规则命中批量 AI 命名接口与 Prompt URL 追踪参数剥离器
+- Add cross-version `pendingUpdateNotice` detection in `background/service-worker.js`, dismissible `#updateNoticeStrip` in Popup, and clickable `#linkSidebarVersion` in Options / 新增后台静默升级检测、弹窗顶部单行更新提示条与控制台版本号直达更新专区链接
+- Add one-time `shouldGuideToAiTabOnFirstOpen` (`aiFirstLandingGuided`) smart landing for unconfigured fresh installs / 新增未配置 AI 时的首次打开智能引导（仅引导一次，纯本地用户后续直达整理页）
+- Add interactive Support playground (`#sponsorChaosStage` slider + decoupled bidirectional per-chip toggle) with privacy-safe Afdian & itch.io QR postcards and `.github/scripts/publish-itch.js` Butler CI job / 新增支持双向拍正/拨歪的书签治愈实验台、爱发电与 itch.io 隐私安全双通道及 Butler 自动推包脚本
+
+### ⚡ Improved / 优化
+- Replace right-side spinning refresh arrow during AI loading with an in-place symmetric left `.badge-dot` concentric ring spinner and unified concise `AI Sorted` / `AI 已归类` 7-language badge labels (moving provider name to hover tooltip) / 加载中由左侧圆点原位变形为对称同心圆环 Spinner 并隐藏右侧图标，统一精简 7 语状态胶囊文案并将模型商名称收纳至悬停提示
+- Freeze existing-tree folder samples during bulk reorganization (`recordRollingMappingAnchor`) and update `estimateReorganizeTokens` for `REORG_BATCH_SIZE = 16` & batched rule titles / 批量整理现有目录时冻结目录样本以复用上游自动缓存，并同步校准本地 Token 估算器
+- Expand in-extension 7-language UI localization to `524 keys/locale` with 100% key and placeholder parity across `zh_CN`, `zh_TW`, `en`, `ja`, `ko`, `de`, and `es` / 扩展内置 7 语种界面词库扩充至每语种 524 词条并保持 100% 键与占位符对齐
+
+### 🐞 Fixed / 修复
+- Fix Popup header pill collision with segmented tabs under long provider names or verbose locales (`de`/`es`), and fix Japanese sidebar `Alt + B` keycap wrapping / 修复长模型商名称及德/西语下弹窗顶栏胶囊贴边问题，以及日语侧边栏 `Alt + B` 快捷键换行问题
+- Fix Support playground reverse-order chip clicks prematurely snapping leading chips via slider threshold coupling / 修复书签治愈实验从后往前点击卡片时受滑块阈值耦合导致前序卡片误变整洁的问题
+
 ## [1.2.0] - 2026-11-26
 
 ### 🚀 Highlights / 核心亮点

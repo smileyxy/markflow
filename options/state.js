@@ -28,6 +28,7 @@
       providers: {}
     },
     savedGeminiVertexPriority: false,
+    aiFirstLandingGuided: false,
     preferences: Object.assign({}, MarkFlowEngine.DEFAULT_PREFERENCES),
     domainMemory: {},
     treeAnalysis: null,
@@ -76,7 +77,8 @@
         "rules",
         "preferences",
         "domainMemory",
-        "customVertexModels"
+        "customVertexModels",
+        "aiFirstLandingGuided"
       ]),
       chrome.bookmarks.getTree()
     ]);
@@ -134,6 +136,7 @@
     appState.savedGeminiVertexPriority = Boolean(
       appState.aiConfig.providers.gemini && appState.aiConfig.providers.gemini.vertexPriority
     );
+    appState.aiFirstLandingGuided = Boolean(stored.aiFirstLandingGuided);
 
     parseFolderStructures(tree);
   }

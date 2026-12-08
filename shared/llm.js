@@ -8,7 +8,7 @@
 (function (global) {
   "use strict";
 
-  const { PROVIDER_PRESETS } = global.MarkFlowModules.constants;
+  const { PROVIDER_PRESETS, LEGACY_DEFAULT_MODELS } = global.MarkFlowModules.constants;
 
   /** 构造携带 HTTP 状态码的接口异常，便于上层精准归因 */
   function createApiError(message, status) {
@@ -165,6 +165,59 @@
         saved.vertexPriority !== undefined ? saved.vertexPriority : cfg.vertexPriority
       )
     };
+  }
+
+  /** 判断用户是否已配置任意可用的 AI 模型服务商 */
+  function hasConfiguredAnyAiProvider(aiConfig) {
+    if (!aiConfig || typeof aiConfig !== "object") return false;
+
+    const activeProvider = String(aiConfig.provider || "deepseek").trim();
+    if (activeProvider === "ollama") return true;
+
+    const legacyKey = String(aiConfig.apiKey || "").trim();
+    if (legacyKey && legacyKey !== "ollama") return true;
+
+    if (aiConfig.providers && typeof aiConfig.providers === "object") {
+      const ollamaPreset = PROVIDER_PRESETS.ollama || {};
+      const defaultOllamaUrl = String(ollamaPreset.baseUrl || "").trim();
+      const defaultOllamaKey = String(ollamaPreset.apiKey || "").trim();
+      const defaultOllamaModel = String(ollamaPreset.model || "").trim();
+      const legacyModels = LEGACY_DEFAULT_MODELS instanceof Set ? LEGACY_DEFAULT_MODELS : new Set();
+
+      for (const [key, slot] of Object.entries(aiConfig.providers)) {
+        if (!slot || typeof slot !== "object") continue;
+        const baseUrl = String(slot.baseUrl || "").trim();
+        const apiKey = String(slot.apiKey || "").trim();
+        const model = String(slot.model || "").trim();
+
+        if (key === "ollama") {
+          if (
+            (apiKey && apiKey !== defaultOllamaKey) ||
+            (baseUrl && baseUrl !== defaultOllamaUrl) ||
+            (model && model !== defaultOllamaModel && !legacyModels.has(model))
+          ) {
+            return true;
+          }
+          continue;
+        }
+
+        if (key === "custom") {
+          if (apiKey || baseUrl) return true;
+          continue;
+        }
+
+        if (apiKey) return true;
+      }
+    }
+
+    return false;
+  }
+
+  /** 判断无显式深链打开控制台时，是否应首次静默引导至「AI 语义模型」配置页 */
+  function shouldGuideToAiTabOnFirstOpen(aiConfig, hasSeenAiGuide) {
+    if (hasSeenAiGuide) return false;
+    if (aiConfig && aiConfig.enabled) return false;
+    return !hasConfiguredAnyAiProvider(aiConfig);
   }
 
   /** 官方支持 Vertex AI Priority PayGo 的端点主机及其可选权限模式 */
@@ -1250,6 +1303,8 @@
     VERTEX_AI_CURATED_MODELS,
     VERTEX_PRIORITY_OFFICIAL_ORIGINS: Array.from(VERTEX_PRIORITY_OFFICIAL_HOSTS.values()),
     resolveActiveProviderConfig,
+    hasConfiguredAnyAiProvider,
+    shouldGuideToAiTabOnFirstOpen,
     isVertexAiUrl,
     getVertexPriorityOriginInfo,
     buildVertexPriorityHeaders,

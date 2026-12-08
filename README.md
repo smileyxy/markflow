@@ -79,7 +79,7 @@ Browser bookmark bars quickly turn into unsearchable clutter: bloated SEO page t
 - **Resilient Partial Retry**: If any batch encounters upstream quota/network errors during reorganization, failed bookmarks stay separated from succeeded items with a one-click **`Retry Failed (N)`** action and dedicated filter tab so already-succeeded batches never re-spend tokens.
 - **Two-Stage Full Rebuild**:
   1. **Blueprint Review**: AI proposes a two-level folder hierarchy with **5 visual folder styles** (Semantic Icons, Dual Icons, Plain Text, Numbered `01`, Minimal Symbol `◆`) where you can lock existing folders cleanly in a multi-select popover, rename nodes, or add/remove subfolders;
-  2. **Atomic Migration**: Bulk-maps bookmarks (with a real-time **local Token Estimator** before running), folds single-item orphan subfolders, sorts every destination folder, and safely removes empty legacy folders.
+  2. **Atomic Migration**: Bulk-maps bookmarks (with a real-time **local Token Estimator** calibrated for `16`-item reorganization batches and `15`-item batched rule-matched AI title polishing, stripping tracking parameters before prompt assembly and freezing existing-tree folder samples for upstream Prompt Cache hits), folds single-item orphan subfolders, sorts every destination folder, and safely removes empty legacy folders.
 - **Dual Backup Safety**: Export a standard Netscape HTML backup anytime with one click, plus automatic timestamped HTML backup downloads before applying any bulk changes or deletions.
 
 ### 2. Local Rule Engine
@@ -88,10 +88,10 @@ Browser bookmark bars quickly turn into unsearchable clutter: bloated SEO page t
 - Optional toggle to pair 0ms rule folder routing with lightweight AI title cleanup.
 
 ### 3. Flow-State Capture, Resilient Retry & Quick Launcher
-- Press `Alt + B` on any page to inspect/edit the cleaned title and suggested subfolder, or hit `Enter` to save immediately.
+- Press `Alt + B` on any page to inspect/edit the cleaned title and suggested subfolder, or hit `Enter` to save immediately. Per-session `chrome.storage.session` caching avoids redundant re-calls, while clicking the top-right status badge (`AI Sorted ↻`, showing a symmetric ring spinner during inference and active provider tooltip on hover) bypasses cache/rules to re-analyze anytime.
 - If an AI call fails (quota, auth, rate limit, or timeout), the popup automatically pauses the auto-save countdown and surfaces a **compact failure strip** with a one-click **Retry**, expandable error excerpt, and **AI Settings** shortcut — backed by friendly sanitized notifications across the entire UI.
-- Triggering the popup on a New Tab opens directly in **Search Mode**; press `Tab` anytime to toggle between Save and Search with multi-keyword fuzzy matching and keyboard navigation.
-- Configurable **Auto-Save Countdown**, **CJK-Latin spacing (Pangu)**, **3 Title Styles**, **Custom AI Instructions**, and full JSON settings export/import.
+- Triggering the popup on a New Tab opens directly in **Search Mode**; press `Tab` anytime to toggle between Save and Search with multi-keyword fuzzy matching, inline two-step bookmark deletion (`Shift + Delete`), and full keyboard navigation.
+- Features a non-intrusive dismissible post-update release-notes strip (plus clickable sidebar version link), one-time smart first-open AI setup guidance, and configurable **Auto-Save Countdown**, **CJK-Latin spacing (Pangu)**, **3 Title Styles**, **Custom AI Instructions**, and full JSON settings export/import.
 
 ### 4. Multi-Language Support
 Full localized UI & extension metadata across **7 languages**:
@@ -148,6 +148,7 @@ Enable **Developer mode** at `chrome://extensions/` and click **Load unpacked** 
 | `Alt + B` | Any Webpage / New Tab | Open MarkFlow popup (customizable at `chrome://extensions/shortcuts`) |
 | `Tab` | Inside Popup | Toggle between Save Mode and Quick Search Launcher |
 | `↑` / `↓` | Search Mode | Move highlight across matched bookmarks |
+| `Shift + Delete` | Search Mode | Remove highlighted bookmark (two-step confirmation) |
 | `Enter` | Save / Search Mode | Confirm save / open highlighted bookmark (`Ctrl+Enter` opens in background tab) |
 | `Esc` | Popup / Options Modals | Close current overlay, lightbox preview, or dropdown |
 

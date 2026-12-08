@@ -27,6 +27,7 @@ let countdownTimer = null;
 let cachedPageContext = undefined;
 let aiRequestInFlight = false;
 let lastAiRetryContext = null; // { mode: "classify" | "title" }
+let lastSaveBadgeState = { type: "idle", text: "", fromCache: false };
 
 // 目录筛选下拉状态
 let comboOpen = false;
@@ -36,6 +37,73 @@ let comboHighlightIdx = 0;
 // 极速检索列表状态
 let searchMatches = [];
 let searchActiveIdx = 0;
+let confirmingDeleteId = null;
+let confirmDeleteTimer = null;
+
+const POPUP_CACHE_KEY = "popupAiClassifyCache";
+const POPUP_CACHE_MAX = 25;
+
+function getSessionStorage() {
+  if (typeof chrome !== "undefined" && chrome.storage && chrome.storage.session) {
+    return chrome.storage.session;
+  }
+  return null;
+}
+
+function buildPopupClassifyCacheKey(url, activeCfg, domainAffinity) {
+  const normUrl = MarkFlowEngine.normalizeBookmarkUrl
+    ? MarkFlowEngine.normalizeBookmarkUrl(url)
+    : String(url || "").trim();
+  const folderSig =
+    treeAnalysis && Array.isArray(treeAnalysis.folders)
+      ? treeAnalysis.folders.map(f => `${f.id}:${f.parentId}:${f.title}`).join("|")
+      : "";
+  return [
+    normUrl,
+    activeCfg.provider || "",
+    activeCfg.baseUrl || "",
+    activeCfg.model || "",
+    preferences.titleStyle || "scannable",
+    preferences.aiLanguage || "ui",
+    preferences.subfolderPolicy || "balanced",
+    preferences.language || "",
+    String(preferences.customInstruction || "").trim(),
+    preferences.extractPageContext !== false ? "1" : "0",
+    cachedPageContext ? "1" : "0",
+    domainAffinity ? String(domainAffinity.folderId || "") : "",
+    folderSig
+  ].join("::");
+}
+
+async function readPopupClassifyCache(cacheKey) {
+  const store = getSessionStorage();
+  if (!store || !cacheKey) return null;
+  try {
+    const res = await store.get([POPUP_CACHE_KEY]);
+    const cache = res && res[POPUP_CACHE_KEY];
+    if (!cache || typeof cache !== "object") return null;
+    const hit = cache[cacheKey];
+    return hit && typeof hit === "object" ? hit : null;
+  } catch (e) {
+    return null;
+  }
+}
+
+async function writePopupClassifyCache(cacheKey, entry) {
+  const store = getSessionStorage();
+  if (!store || !cacheKey || !entry) return;
+  try {
+    const res = await store.get([POPUP_CACHE_KEY]);
+    const cache = Object.assign({}, (res && res[POPUP_CACHE_KEY]) || {});
+    delete cache[cacheKey];
+    cache[cacheKey] = Object.assign({}, entry, { cachedAt: Date.now() });
+    const keys = Object.keys(cache);
+    while (keys.length > POPUP_CACHE_MAX) {
+      delete cache[keys.shift()];
+    }
+    await store.set({ [POPUP_CACHE_KEY]: cache });
+  } catch (e) {}
+}
 
 function t(key, varsOrFallback) {
   return getLocaleString(preferences.language, key, varsOrFallback);
@@ -68,6 +136,59 @@ function buildLocalCleanTitle(rawTitle) {
     clean = MarkFlowEngine.addPanguSpacing(clean);
   }
   return clean;
+}
+
+function getOfficialReleasesUrl() {
+  return (
+    (MarkFlowEngine.SPONSOR_LINKS && MarkFlowEngine.SPONSOR_LINKS.releasesUrl) ||
+    "https://markflow.smileyxy.dpdns.org/#releases"
+  );
+}
+
+function syncUpdateNoticeStrip(notice) {
+  const strip = document.getElementById("updateNoticeStrip");
+  const textEl = document.getElementById("updateNoticeText");
+  const dismissBtn = document.getElementById("btnDismissUpdateNotice");
+  if (!strip || !textEl) return;
+
+  const manifestVer =
+    chrome.runtime && typeof chrome.runtime.getManifest === "function"
+      ? String((chrome.runtime.getManifest() && chrome.runtime.getManifest().version) || "")
+      : "";
+  const targetVer = notice && notice.version ? String(notice.version) : "";
+  if (!targetVer || (manifestVer && targetVer !== manifestVer)) {
+    strip.classList.add("hidden");
+    return;
+  }
+
+  textEl.textContent = t("pop_update_ready", { version: targetVer });
+  if (dismissBtn) {
+    const tip = t("pop_update_dismiss_tip");
+    dismissBtn.title = tip;
+    dismissBtn.setAttribute("aria-label", tip);
+  }
+  strip.classList.remove("hidden");
+}
+
+async function dismissUpdateNotice() {
+  const strip = document.getElementById("updateNoticeStrip");
+  if (strip) strip.classList.add("hidden");
+  try {
+    if (chrome.storage && chrome.storage.local) {
+      if (typeof chrome.storage.local.remove === "function") {
+        await chrome.storage.local.remove(["pendingUpdateNotice"]);
+      } else {
+        await chrome.storage.local.set({ pendingUpdateNotice: null });
+      }
+    }
+  } catch (e) {}
+}
+
+async function openUpdateReleaseNotes() {
+  stopCountdown();
+  await dismissUpdateNotice();
+  chrome.tabs.create({ url: getOfficialReleasesUrl(), active: true });
+  window.close();
 }
 
 function openAiSettingsTab() {
@@ -115,12 +236,63 @@ function hideAiFailureStrip() {
   lastAiRetryContext = null;
 }
 
+function getActiveProviderLabel() {
+  const activeCfg = MarkFlowEngine.resolveActiveProviderConfig(aiConfig);
+  const providerNames = {
+    deepseek: "DeepSeek",
+    siliconflow: "SiliconFlow",
+    openrouter: "OpenRouter",
+    gemini: "Gemini",
+    claude: "Claude",
+    openai: "OpenAI",
+    grok: "Grok",
+    ollama: "Ollama"
+  };
+  if (providerNames[activeCfg.provider]) return providerNames[activeCfg.provider];
+  if (activeCfg.baseUrl && MarkFlowEngine.parseUrlInfo) {
+    const info = MarkFlowEngine.parseUrlInfo(activeCfg.baseUrl);
+    if (info && info.hostname) return info.hostname;
+  }
+  return "AI";
+}
+
+function syncEngineBadgeRefreshUi() {
+  const badgeEl = document.getElementById("engineBadge");
+  const iconEl = document.getElementById("engineBadgeRefreshIcon");
+  if (!badgeEl || !iconEl) return;
+
+  const isSaveContext = Boolean(
+    currentMode === "save" &&
+      currentTab &&
+      !isBlankOrUtilityTab(currentTab.url) &&
+      isAiConfigured()
+  );
+  const isBusy = Boolean(isSaveContext && aiRequestInFlight);
+  const showRefreshIcon = Boolean(isSaveContext && !isBusy);
+
+  iconEl.classList.toggle("hidden", !showRefreshIcon);
+  badgeEl.classList.toggle("is-refreshable", showRefreshIcon);
+  badgeEl.classList.toggle("is-loading", isBusy);
+  badgeEl.disabled = !showRefreshIcon;
+
+  if (!isSaveContext) {
+    badgeEl.removeAttribute("title");
+  } else {
+    const baseTip = lastSaveBadgeState.fromCache
+      ? t("pop_badge_reanalyze_cached_tip")
+      : t("pop_badge_reanalyze_tip");
+    const providerLabel = getActiveProviderLabel();
+    badgeEl.title = providerLabel ? `${providerLabel} · ${baseTip}` : baseTip;
+  }
+}
+
 function setAiControlsBusy(isBusy) {
   aiRequestInFlight = Boolean(isBusy);
   ["btnAiTitlePolish", "btnReanalyzeAI", "btnAiRetry"].forEach(id => {
     const el = document.getElementById(id);
     if (el) el.disabled = aiRequestInFlight;
   });
+  syncEngineBadgeRefreshUi();
 }
 
 function pauseAutoSaveOnAiFailure() {
@@ -156,7 +328,7 @@ document.addEventListener("DOMContentLoaded", async () => {
   // 并行加载本地配置与完整书签树
   const isBlankTab = isBlankOrUtilityTab(currentTab.url);
   const [stored, tree] = await Promise.all([
-    chrome.storage.local.get(["aiConfig", "rules", "preferences", "domainMemory"]),
+    chrome.storage.local.get(["aiConfig", "rules", "preferences", "domainMemory", "pendingUpdateNotice"]),
     chrome.bookmarks.getTree()
   ]);
 
@@ -165,6 +337,7 @@ document.addEventListener("DOMContentLoaded", async () => {
   domainMemory = stored.domainMemory || {};
 
   applyI18nToDocument(preferences.language);
+  syncUpdateNoticeStrip(stored.pendingUpdateNotice);
 
   // 显示当前生效的标题命名风格标记
   const titleOriginBadge = document.getElementById("titleOriginBadge");
@@ -441,9 +614,9 @@ async function runClassificationPipeline(localCleanTitle, rules = [], forceAI = 
       reasonEl.textContent = t("pop_reason_rule_hit", { name: matchedRule.name });
 
       if (preferences.ruleMatchUseAiTitle && aiReady) {
+        setAiControlsBusy(true);
         setBadge("ai", t("pop_badge_ai_naming"));
         titleInput.classList.add("is-shimmering");
-        setAiControlsBusy(true);
         let titleFailed = false;
         try {
           const polished = await MarkFlowEngine.generateCleanTitleOnly({
@@ -495,7 +668,45 @@ async function runClassificationPipeline(localCleanTitle, rules = [], forceAI = 
 
   // 第三阶段：AI 语义分类
   const activeCfg = MarkFlowEngine.resolveActiveProviderConfig(aiConfig);
+
   if (aiReady) {
+    const cacheKey = buildPopupClassifyCacheKey(currentTab.url, activeCfg, domainAffinity);
+    if (!forceAI) {
+      const cached = await readPopupClassifyCache(cacheKey);
+      if (
+        cached &&
+        cached.folderId &&
+        treeAnalysis &&
+        treeAnalysis.folderMap.has(String(cached.folderId))
+      ) {
+        if (cached.title && !userEditedTitle) {
+          titleInput.value = cached.title;
+        }
+        if (!userChangedFolder) {
+          aiRecommendedFolderId = cached.folderId;
+          setSelectedFolder(cached.folderId, false);
+          reasonEl.classList.remove("is-muted");
+          reasonEl.textContent = cached.reason || t("pop_reason_ai_matched");
+        }
+        setBadge("ai", t("pop_badge_ai_done"), { fromCache: true });
+        const cachedAltFolders = (
+          Array.isArray(cached.alternativeFolderIds) ? cached.alternativeFolderIds : []
+        )
+          .map(fid => treeAnalysis.folderMap.get(String(fid)))
+          .filter(Boolean);
+        renderCandidatePills(cachedAltFolders);
+        if (cached.suggestedSubfolder) {
+          showSubfolderSuggestion(cached.suggestedSubfolder, selectedFolderId);
+        } else {
+          hideSubfolderSuggestion();
+        }
+        if (!existingBookmark && currentMode === "save" && !comboOpen) {
+          startCountdown(preferences.autoSaveCountdown);
+        }
+        return;
+      }
+    }
+
     stopCountdown();
     setAiControlsBusy(true);
     setBadge("ai", t("pop_badge_ai_loading"));
@@ -529,18 +740,7 @@ async function runClassificationPipeline(localCleanTitle, rules = [], forceAI = 
         reasonEl.textContent = result.reason || t("pop_reason_ai_matched");
       }
 
-      const providerNames = {
-        deepseek: "DeepSeek",
-        siliconflow: "SiliconFlow",
-        openrouter: "OpenRouter",
-        gemini: "Gemini",
-        claude: "Claude",
-        openai: "OpenAI",
-        grok: "Grok",
-        ollama: "Ollama"
-      };
-      const shortProvider = providerNames[activeCfg.provider] || "AI";
-      setBadge("ai", t("pop_badge_ai_done", { provider: shortProvider }));
+      setBadge("ai", t("pop_badge_ai_done"));
 
       renderCandidatePills(result.alternativeFolders || []);
 
@@ -549,6 +749,14 @@ async function runClassificationPipeline(localCleanTitle, rules = [], forceAI = 
       } else {
         hideSubfolderSuggestion();
       }
+
+      await writePopupClassifyCache(cacheKey, {
+        title: result.title || "",
+        folderId: result.folderId || "",
+        alternativeFolderIds: (result.alternativeFolders || []).map(f => String(f.id)),
+        suggestedSubfolder: result.suggestedSubfolder || null,
+        reason: result.reason || ""
+      });
 
       if (!existingBookmark && currentMode === "save" && !comboOpen) {
         startCountdown(preferences.autoSaveCountdown);
@@ -587,11 +795,48 @@ async function runClassificationPipeline(localCleanTitle, rules = [], forceAI = 
   }
 }
 
-function setBadge(type, text) {
+async function triggerFullAiReanalyze() {
+  if (
+    aiRequestInFlight ||
+    !currentTab ||
+    isBlankOrUtilityTab(currentTab.url) ||
+    !isAiConfigured()
+  ) {
+    return;
+  }
+  stopCountdown();
+  hideAiFailureStrip();
+
+  if (chrome.tabs && chrome.tabs.get && currentTab.id) {
+    const freshTab = await chrome.tabs.get(currentTab.id).catch(() => null);
+    if (freshTab) currentTab = freshTab;
+  }
+
+  if (preferences.extractPageContext !== false) {
+    cachedPageContext = await extractPageSemanticContext(currentTab.id, currentTab.url);
+    const deepBadge = document.getElementById("deepContextBadge");
+    if (deepBadge) deepBadge.classList.toggle("hidden", !cachedPageContext);
+  }
+
+  userEditedTitle = false;
+  userChangedFolder = false;
+  const rawClean = buildLocalCleanTitle(currentTab.title || "");
+  await runClassificationPipeline(rawClean, activeRules, true);
+}
+
+function setBadge(type, text, options = {}) {
   const badgeEl = document.getElementById("engineBadge");
   const badgeText = document.getElementById("engineBadgeText");
   badgeEl.className = `badge badge-${type}`;
   badgeText.textContent = text;
+  if (currentMode === "save" && !options.skipSaveSnapshot) {
+    lastSaveBadgeState = {
+      type,
+      text,
+      fromCache: Boolean(options.fromCache)
+    };
+  }
+  syncEngineBadgeRefreshUi();
 }
 
 // ---------------- 可搜索目录选择器与备选胶囊 ---------------- //
@@ -907,7 +1152,61 @@ function showSuccessOverlay(titleText, descText) {
 
 // ---------------- 极速书签检索启动器 ---------------- //
 
+function clearLauncherDeleteConfirm(rerender = false) {
+  if (confirmDeleteTimer) {
+    clearTimeout(confirmDeleteTimer);
+    confirmDeleteTimer = null;
+  }
+  if (!confirmingDeleteId) return;
+  confirmingDeleteId = null;
+  if (rerender && currentMode === "search") {
+    const inp = document.getElementById("bookmarkSearchInput");
+    renderSearchLauncher(inp ? inp.value : "", searchActiveIdx, true);
+  }
+}
+
+function triggerLauncherDelete(bm, idx) {
+  if (!bm) return;
+  const bmId = String(bm.id);
+  if (confirmingDeleteId === bmId) {
+    deleteLauncherBookmark(bm, idx);
+    return;
+  }
+  clearLauncherDeleteConfirm(false);
+  confirmingDeleteId = bmId;
+  const inp = document.getElementById("bookmarkSearchInput");
+  renderSearchLauncher(inp ? inp.value : "", idx, true);
+  confirmDeleteTimer = setTimeout(() => {
+    clearLauncherDeleteConfirm(true);
+  }, 3000);
+}
+
+async function deleteLauncherBookmark(bm, idx) {
+  clearLauncherDeleteConfirm(false);
+  try {
+    await chrome.bookmarks.remove(String(bm.id));
+    const freshTree = await chrome.bookmarks.getTree();
+    treeAnalysis = MarkFlowEngine.analyzeBookmarkTree(freshTree);
+    document.getElementById("bookmarkCountBadge").textContent = String(treeAnalysis.bookmarks.length);
+
+    if (existingBookmark && String(existingBookmark.id) === String(bm.id)) {
+      existingBookmark = null;
+      document.getElementById("duplicateBanner").classList.add("hidden");
+      document.getElementById("saveTabLabel").textContent = t("pop_tab_save");
+      document.getElementById("btnSave").textContent = t("pop_btn_save");
+    }
+
+    setBadge("saved", t("pop_badge_removed_inline"));
+    const searchInput = document.getElementById("bookmarkSearchInput");
+    renderSearchLauncher(searchInput ? searchInput.value : "", idx, true);
+    if (searchInput) searchInput.focus();
+  } catch (err) {
+    showPopupError(t("pop_err_remove", { msg: err.message }));
+  }
+}
+
 function switchMode(targetMode) {
+  clearLauncherDeleteConfirm(false);
   currentMode = targetMode;
   const isSave = targetMode === "save";
 
@@ -922,19 +1221,30 @@ function switchMode(targetMode) {
   if (!isSave) {
     stopCountdown();
     toggleCombobox(false);
+    setBadge("idle", String(treeAnalysis ? treeAnalysis.bookmarks.length : 0), {
+      skipSaveSnapshot: true
+    });
     const searchInput = document.getElementById("bookmarkSearchInput");
     setTimeout(() => {
       searchInput.focus();
       searchInput.select();
     }, 15);
   } else {
+    if (lastSaveBadgeState.text) {
+      setBadge(lastSaveBadgeState.type, lastSaveBadgeState.text, {
+        fromCache: lastSaveBadgeState.fromCache
+      });
+    } else {
+      syncEngineBadgeRefreshUi();
+    }
     setTimeout(() => document.getElementById("inputTitle").focus(), 15);
   }
 }
 
-function renderSearchLauncher(rawQuery) {
+function renderSearchLauncher(rawQuery, preferredActiveIdx = 0, preserveScroll = false) {
   const listEl = document.getElementById("searchResultsList");
   const sectionLabel = document.getElementById("searchSectionLabel");
+  const prevScroll = preserveScroll ? listEl.scrollTop : 0;
   listEl.innerHTML = "";
 
   if (!treeAnalysis) return;
@@ -978,11 +1288,15 @@ function renderSearchLauncher(rawQuery) {
     return;
   }
 
-  searchActiveIdx = 0;
+  searchActiveIdx = Math.min(Math.max(Number(preferredActiveIdx) || 0, 0), searchMatches.length - 1);
 
   searchMatches.forEach((bm, idx) => {
+    const isConfirming = confirmingDeleteId === String(bm.id);
     const item = document.createElement("div");
-    item.className = "search-item" + (idx === 0 ? " is-active" : "");
+    item.className =
+      "search-item" +
+      (idx === searchActiveIdx ? " is-active" : "") +
+      (isConfirming ? " is-confirming" : "");
     item.setAttribute("role", "option");
 
     const mono = document.createElement("div");
@@ -1006,21 +1320,55 @@ function renderSearchLauncher(rawQuery) {
     main.appendChild(titleEl);
     main.appendChild(subEl);
 
-    const hint = document.createElement("span");
-    hint.className = "item-enter-hint";
-    hint.textContent = "↵";
+    const actions = document.createElement("div");
+    actions.className = "item-actions";
+
+    if (isConfirming) {
+      const confirmBtn = document.createElement("button");
+      confirmBtn.type = "button";
+      confirmBtn.className = "confirm-delete-pill";
+      confirmBtn.textContent = t("pop_search_del_confirm");
+      confirmBtn.addEventListener("click", e => {
+        e.stopPropagation();
+        deleteLauncherBookmark(bm, idx);
+      });
+      actions.appendChild(confirmBtn);
+    } else {
+      const hint = document.createElement("span");
+      hint.className = "item-enter-hint";
+      hint.textContent = "↵";
+
+      const delBtn = document.createElement("button");
+      delBtn.type = "button";
+      delBtn.className = "item-delete-btn";
+      delBtn.title = t("pop_search_del_tip");
+      delBtn.setAttribute("aria-label", t("pop_search_del_tip"));
+      delBtn.innerHTML = `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"></path><path d="M10 11v6"></path><path d="M14 11v6"></path><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"></path></svg>`;
+      delBtn.addEventListener("click", e => {
+        e.stopPropagation();
+        triggerLauncherDelete(bm, idx);
+      });
+
+      actions.appendChild(hint);
+      actions.appendChild(delBtn);
+    }
 
     item.appendChild(mono);
     item.appendChild(main);
-    item.appendChild(hint);
+    item.appendChild(actions);
 
     item.addEventListener("mouseenter", () => setSearchActiveIndex(idx, false));
     item.addEventListener("click", e => {
+      if (e.target && e.target.closest && e.target.closest(".item-actions")) return;
       openLauncherBookmark(bm, e.ctrlKey || e.metaKey || e.button === 1);
     });
 
     listEl.appendChild(item);
   });
+
+  if (preserveScroll) {
+    listEl.scrollTop = prevScroll;
+  }
 }
 
 function setSearchActiveIndex(nextIdx, scroll = true) {
@@ -1179,12 +1527,25 @@ function bindEvents() {
     btnAiTitlePolish.addEventListener("click", runSingleAiTitlePolish);
   }
 
+  const engineBadgeBtn = document.getElementById("engineBadge");
+  if (engineBadgeBtn) {
+    engineBadgeBtn.addEventListener("click", triggerFullAiReanalyze);
+  }
+
+  const btnViewUpdateNotes = document.getElementById("btnViewUpdateNotes");
+  if (btnViewUpdateNotes) {
+    btnViewUpdateNotes.addEventListener("click", openUpdateReleaseNotes);
+  }
+
+  const btnDismissUpdateNotice = document.getElementById("btnDismissUpdateNotice");
+  if (btnDismissUpdateNotice) {
+    btnDismissUpdateNotice.addEventListener("click", () => {
+      dismissUpdateNotice();
+    });
+  }
+
   document.getElementById("btnDeleteExisting").addEventListener("click", deleteExistingBookmark);
-  document.getElementById("btnReanalyzeAI").addEventListener("click", () => {
-    if (aiRequestInFlight || !currentTab) return;
-    const rawClean = buildLocalCleanTitle(currentTab.title || "");
-    runClassificationPipeline(rawClean, activeRules, true);
-  });
+  document.getElementById("btnReanalyzeAI").addEventListener("click", triggerFullAiReanalyze);
 
   document.getElementById("btnUndo").addEventListener("click", async () => {
     if (!undoState) return;
@@ -1225,12 +1586,20 @@ function bindEvents() {
   });
 
   document.getElementById("bookmarkSearchInput").addEventListener("input", e => {
-    renderSearchLauncher(e.target.value);
+    clearLauncherDeleteConfirm(false);
+    renderSearchLauncher(e.target.value, 0, false);
   });
 
   document.addEventListener("click", e => {
     if (comboOpen && !document.getElementById("folderCombobox").contains(e.target)) {
       toggleCombobox(false);
+    }
+    if (
+      currentMode === "search" &&
+      confirmingDeleteId &&
+      !(e.target && e.target.closest && e.target.closest(".search-item.is-confirming"))
+    ) {
+      clearLauncherDeleteConfirm(true);
     }
   });
 
@@ -1292,16 +1661,28 @@ function bindEvents() {
     if (currentMode === "search") {
       if (e.key === "ArrowDown") {
         e.preventDefault();
+        clearLauncherDeleteConfirm(true);
         setSearchActiveIndex(searchActiveIdx + 1);
       } else if (e.key === "ArrowUp") {
         e.preventDefault();
+        clearLauncherDeleteConfirm(true);
         setSearchActiveIndex(searchActiveIdx - 1);
+      } else if (e.key === "Delete" && e.shiftKey) {
+        e.preventDefault();
+        if (searchActiveIdx >= 0 && searchMatches[searchActiveIdx]) {
+          triggerLauncherDelete(searchMatches[searchActiveIdx], searchActiveIdx);
+        }
       } else if (e.key === "Enter") {
         e.preventDefault();
         if (searchActiveIdx >= 0 && searchMatches[searchActiveIdx]) {
           openLauncherBookmark(searchMatches[searchActiveIdx], e.ctrlKey || e.metaKey);
         }
       } else if (e.key === "Escape") {
+        if (confirmingDeleteId) {
+          e.preventDefault();
+          clearLauncherDeleteConfirm(true);
+          return;
+        }
         const inp = document.getElementById("bookmarkSearchInput");
         if (inp.value) {
           e.preventDefault();

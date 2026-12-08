@@ -51,6 +51,66 @@
     }
   }
 
+  const PROMPT_TRACKING_PARAMS = new Set([
+    "spm",
+    "spm_id_from",
+    "from_spmid",
+    "vd_source",
+    "fbclid",
+    "gclid",
+    "dclid",
+    "gbraid",
+    "wbraid",
+    "msclkid",
+    "yclid",
+    "mc_cid",
+    "mc_eid",
+    "igshid",
+    "si",
+    "share_source",
+    "share_medium",
+    "share_plat",
+    "share_session_id",
+    "share_tag",
+    "share_times",
+    "_hsenc",
+    "_hsmi",
+    "mkt_tok",
+    "ref_src",
+    "ref_url",
+    "twclid",
+    "ttclid"
+  ]);
+
+  /**
+   * 剔除 URL 中的广告归因与分享追踪参数，保留有业务语义的路径与核心查询参数，减少模型输入噪音与 Token 消耗。
+   * @param {string} rawUrl 原始 URL
+   * @param {number} [maxLen=160] 最大保留长度
+   * @returns {string}
+   */
+  function stripTrackingUrlForPrompt(rawUrl, maxLen = 160) {
+    const raw = String(rawUrl || "").trim();
+    if (!raw) return "";
+    try {
+      const u = new URL(raw);
+      const params = new URLSearchParams(u.search);
+      for (const key of Array.from(params.keys())) {
+        const lower = key.toLowerCase();
+        if (lower.startsWith("utm_") || PROMPT_TRACKING_PARAMS.has(lower)) {
+          params.delete(key);
+        }
+      }
+      const cleanPath = u.pathname.length > 1 ? u.pathname.replace(/\/+$/, "") : u.pathname;
+      const qs = params.toString();
+      const searchPart = qs ? `?${qs}` : "";
+      const hashPart = u.hash && u.hash.startsWith("#/") ? u.hash : "";
+      const cleaned = `${u.protocol}//${u.host.toLowerCase()}${cleanPath}${searchPart}${hashPart}`;
+      return cleaned.length > maxLen ? `${cleaned.slice(0, maxLen - 1)}…` : cleaned;
+    } catch (e) {
+      return raw.length > maxLen ? `${raw.slice(0, maxLen - 1)}…` : raw;
+    }
+  }
+
   /**
    * 解析 URL 结构信息，提取主机名、端口、内网标识、多主题标记与可读路径摘要。
    * @param {string} rawUrl 原始网址
@@ -237,6 +297,7 @@
   global.MarkFlowModules.utils = {
     getRegistrableDomain,
     normalizeBookmarkUrl,
+    stripTrackingUrlForPrompt,
     parseUrlInfo,
     addPanguSpacing,
     cleanTitleLocally,

@@ -20,6 +20,11 @@ on:
         required: false
         default: true
         type: boolean
+      publish_itch:
+        description: "配置 Secrets 后通过 butler 自动推送安装包至 itch.io"
+        required: false
+        default: true
+        type: boolean
   workflow_dispatch:
     inputs:
       tag_name:
@@ -34,6 +39,11 @@ on:
         type: boolean
       publish_edge:
         description: "同步上传并提交审核至 Microsoft Edge Add-ons"
+        required: false
+        default: true
+        type: boolean
+      publish_itch:
+        description: "通过 butler 自动推送安装包至 itch.io"
         required: false
         default: true
         type: boolean
@@ -297,3 +307,38 @@ jobs:
           ZIP_NAME: ${{ needs.build-release.outputs.zip_name }}
           RELEASE_NOTES_FILE: dist/release-notes.md
         run: node .github/scripts/publish-edge.js
+
+  publish-itch:
+    name: Publish to itch.io (Butler)
+    needs: build-release
+    if: ${{ github.event_name == 'push' || inputs.publish_itch == true }}
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.build-release.outputs.checkout_ref }}
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Download release artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: release-package-${{ needs.build-release.outputs.tag }}
+          path: dist
+
+      - name: Push release package to itch.io via Butler
+        id: itch
+        env:
+          ITCHIO_API_KEY: ${{ secrets.ITCHIO_API_KEY }}
+          ITCHIO_TARGET: smileyxy/markflow:chromium
+          REQUIRE_PUBLISH: ${{ github.event_name == 'workflow_dispatch' }}
+          ZIP_PATH: dist/${{ needs.build-release.outputs.zip_name }}
+          RELEASE_TAG: ${{ needs.build-release.outputs.tag }}
+          ZIP_NAME: ${{ needs.build-release.outputs.zip_name }}
+        run: node .github/scripts/publish-itch.js
